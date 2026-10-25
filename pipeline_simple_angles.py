@@ -4,8 +4,9 @@ from sklearn.metrics import balanced_accuracy_score
 from load_files import load_files, load_takes_files
 from keras import layers
 from data_prepare import prepare_files, prepare_files_with_proportions
+from models import load_rtmlib, get_rtmlib_keypoints
 
-# prepare_files_with_proportions()
+prepare_files(load_rtmlib(), get_rtmlib_keypoints)
 
 X_train, y_train, X_test, y_test = load_takes_files(
     "func_files/processed_files_mocap", "func_files/processed_files_kinect"

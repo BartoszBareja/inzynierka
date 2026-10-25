@@ -3,7 +3,7 @@ import numpy as np
 
 import pandas as pd
 
-from video_test.plane_test import get_projected_point_from_angle
+from plane_test import get_projected_point_from_angle
 
 points_names = [
         "left_shoulder",

@@ -15,7 +15,7 @@ WINDOWS_MOCAP_OUT = "processed_files/windows_files_mocap"
 WINDOWS_KINECT_OUT = "processed_files/windows_files_kinect"
 
 ## Basic file preparation, cleaning and saving to files
-def prepare_files():
+def prepare_files(model, get_keypoints):
     os.makedirs(FILES_MOCAP_OUT, exist_ok=True)
     os.makedirs(FILES_KINECT_OUT, exist_ok=True)
 
@@ -33,11 +33,11 @@ def prepare_files():
         if not user.endswith(".avi"):
             continue
         print(f"Processing user {user}")
-        get_all_angles_from_video(f"{FILES_KINECT_IN}/{user}", f"{FILES_KINECT_OUT}/{user[:-4]}.csv")
+        get_all_angles_from_video(f"{FILES_KINECT_IN}/{user}", f"{FILES_KINECT_OUT}/{user[:-4]}.csv", model, get_keypoints)
 
 
 ## Angles and the 4 most frequently visible proportions, for each frame
-def prepare_files_with_proportions(angle_deg=[90]):
+def prepare_files_with_proportions(model, get_keypoints, angle_deg=[90]):
     os.makedirs(FILES_MOCAP_OUT, exist_ok=True)
     os.makedirs(FILES_KINECT_OUT, exist_ok=True)
 
@@ -53,7 +53,7 @@ def prepare_files_with_proportions(angle_deg=[90]):
         if not user.endswith(".avi"):
             continue
         print(f"Processing user {user}")
-        kinect_rows[f"{user[:-4]}.csv"] = np.array(get_angles_and_distances_from_video(f"{FILES_KINECT_IN}/{user}"), dtype=float)
+        kinect_rows[f"{user[:-4]}.csv"] = np.array(get_angles_and_distances_from_video(f"{FILES_KINECT_IN}/{user}", model, get_keypoints), dtype=float)
 
     ## Top 4 segments with the fewest missing values over all Kinect frames (mocap has none missing)
     segment_names = list(proportions.keys())
