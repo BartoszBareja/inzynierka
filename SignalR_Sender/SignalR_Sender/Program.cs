@@ -3,31 +3,55 @@ using Microsoft.AspNet.SignalR.Client;
 using Owin;
 using System.Net;
 
-var connection = new HubConnection("http://192.168.100.46:8080/");  
-IHubProxy hubProxy = connection.CreateHubProxy("RecordingHub");
-connection.Start().Wait();
+List<HubConnection> connections = new List<HubConnection>();
+List<IHubProxy> hubs = new List<IHubProxy>();
+
+while (true)
+{
+    Console.WriteLine("Input IP Address, or 'stop' to finish");
+    String ip_address = Console.ReadLine();
+
+    if(ip_address != "stop")
+    {
+        var tmp_conn = new HubConnection("http://" + ip_address + "8081/");
+        connections.Add(tmp_conn);
+        hubs.Add(tmp_conn.CreateHubProxy("RecordingHub"));
+
+    }
+    else
+    {
+        break;
+    }
+}
+
+for(int i = 0; i< connections.Count; i++)
+{
+    connections[i].Start().Wait();
+}
 Console.WriteLine("Connection established");
 
-while (true)
+Console.WriteLine("Write 'start' to start recording");
+string input = Console.ReadLine();
+
+if (input == "start")
 {
-    Console.WriteLine("Write 'start' to start recording");
-    string input = Console.ReadLine();
-    if (input == "start")
+    for (int i = 0; i < hubs.Count; i++)
     {
-        hubProxy.Invoke("StartRecording").Wait();
-        break;
+        hubs[i].Invoke("StartRecording").Wait();
     }
 }
 
-while (true)
+Console.WriteLine("Write 'start' to start recording");
+input = Console.ReadLine();
+if (input == "start")
 {
-    Console.WriteLine("Write 'stop' to start recording");
-    string input = Console.ReadLine();
-    if (input == "stop")
+    for (int i = 0; i < hubs.Count; i++)
     {
-        hubProxy.Invoke("StopRecording").Wait();
-        break;
+        hubs[i].Invoke("StopRecording").Wait();
     }
 }
 
-connection.Stop();
+for (int i = 0; i < connections.Count; i++)
+{
+    connections[i].Start();
+}

@@ -16,6 +16,7 @@ namespace Microsoft.Samples.Kinect.ColorBasics
     using System.IO;
     using System.Linq;
     using System.Windows;
+    using System.Windows.Controls;
     using System.Windows.Media;
     using System.Windows.Media.Imaging;
 
@@ -65,6 +66,11 @@ namespace Microsoft.Samples.Kinect.ColorBasics
         /// Intermediate storage for the color data received from the camera
         /// </summary>
         private byte[] colorPixels;
+
+        /// <summary>
+        /// Grayscale Bgr32 buffer that the 16-bit infrared colorPixels are converted into for display and recording
+        /// </summary>
+        private byte[] infraredColorPixels;
 
         /// <summary>
         /// Intermediate storage for the raw depth data received from the camera
@@ -133,7 +139,7 @@ namespace Microsoft.Samples.Kinect.ColorBasics
             if (null != this.sensor)
             {
                 // Turn on the color stream to receive color frames
-                this.sensor.ColorStream.Enable(ColorImageFormat.RgbResolution640x480Fps30);
+                this.sensor.ColorStream.Enable(ColorImageFormat.InfraredResolution640x480Fps30);
 
                 this.sensor.DepthStream.Enable();      // skeleton tracking is derived from depth, so this must be on too
                 this.sensor.SkeletonStream.Enable();   // starts continuous tracking
@@ -141,6 +147,7 @@ namespace Microsoft.Samples.Kinect.ColorBasics
 
                 // Allocate space to put the pixels we'll receive
                 this.colorPixels = new byte[this.sensor.ColorStream.FramePixelDataLength];
+                this.infraredColorPixels = new byte[this.sensor.ColorStream.FrameWidth * this.sensor.ColorStream.FrameHeight * sizeof(int)];
 
                 // Allocate space for the raw depth data and the grayscale buffer it gets converted into
                 this.depthPixels = new short[this.sensor.DepthStream.FramePixelDataLength];
@@ -160,6 +167,7 @@ namespace Microsoft.Samples.Kinect.ColorBasics
                 // Start the sensor!
                 try
                 {
+
                     this.sensor.Start();
                 }
                 catch (IOException)
@@ -167,7 +175,7 @@ namespace Microsoft.Samples.Kinect.ColorBasics
                     this.sensor = null;
                 }
             }
-            Microsoft.Owin.Hosting.WebApp.Start<Startup>("http://+:8080/");
+            Microsoft.Owin.Hosting.WebApp.Start<Startup>("http://+:8081/");
 
         }
 
@@ -232,17 +240,27 @@ namespace Microsoft.Samples.Kinect.ColorBasics
                     // Copy the pixel data from the image to a temporary array
                     colorFrame.CopyPixelDataTo(this.colorPixels);
 
+                    // Infrared frames are 16 bits per pixel (little-endian); keep the high byte
+                    // of each pixel and expand it into a grayscale Bgr32 pixel
+                    for (int i = 0, colorIndex = 0; i < this.colorPixels.Length; i += 2, colorIndex += 4)
+                    {
+                        byte intensity = this.colorPixels[i + 1];
+
+                        this.infraredColorPixels[colorIndex] = intensity;     // B
+                        this.infraredColorPixels[colorIndex + 1] = intensity; // G
+                        this.infraredColorPixels[colorIndex + 2] = intensity; // R
+                    }
 
                     // Write the pixel data into our bitmap
                     this.colorBitmap.WritePixels(
-                        new Int32Rect(0, 0, this.colorBitmap.PixelWidth, this.colorBitmap.PixelHeight),
-                        this.colorPixels,
-                        this.colorBitmap.PixelWidth * sizeof(int),
-                        0);
+                    new Int32Rect(0, 0, this.colorBitmap.PixelWidth, this.colorBitmap.PixelHeight),
+                    this.infraredColorPixels,
+                    this.colorBitmap.PixelWidth * sizeof(int),
+                    0);
 
                     if (this.isRecording && this.aviVideoStream != null)
                     {
-                        this.aviVideoStream.WriteFrame(true, this.colorPixels, 0, this.colorPixels.Length);
+                        this.aviVideoStream.WriteFrame(true, this.infraredColorPixels, 0, this.infraredColorPixels.Length);
 
                         Skeleton trackedSkeleton = null;
                         if (this.latestSkeletons != null)
