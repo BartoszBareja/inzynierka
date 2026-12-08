@@ -1,4 +1,5 @@
 import math
+import warnings
 import numpy as np
 
 import pandas as pd
@@ -53,39 +54,6 @@ mocap_names = {
     "left_ankle": "left_foot",
     "right_ankle": "right_foot",
 }
-
-def get_windows_from_angles(filename, out_name, windows_size, step):
-    data = pd.read_csv(filename)
-    angle_names = list(data.columns[2:])
-
-    # rows of one frame are repeated once per projection angle
-    projections = (data["Frame"] == data["Frame"].iloc[0]).sum()
-
-    out = []
-    for p in range(projections):
-        projection = data.iloc[p::projections]
-        values = projection[angle_names].to_numpy()
-
-        for start in range(0, len(projection) - windows_size + 1, step):
-            window = values[start:start + windows_size]
-            row = [projection["Frame"].iloc[start], projection["Time"].iloc[start]]
-            for column in range(len(angle_names)):
-                angle = window[:, column]
-                row += [np.mean(angle), np.std(angle), np.quantile(angle, 0.25), np.quantile(angle, 0.50), np.quantile(angle, 0.75)]
-            out.append(row)
-
-    labels = ["Frame", "Time"]
-    for name in angle_names:
-        labels += [f"{name}_mean", f"{name}_std", f"{name}_q25", f"{name}_q50", f"{name}_q75"]
-
-    np.savetxt(
-        out_name,
-        np.array(out),
-        delimiter=",",
-        fmt="%s",
-        header=",".join(labels),
-        comments="",
-    )
 
 def get_distance_between_points(p1, p2):
     if len(p1) == 2:
@@ -245,3 +213,84 @@ class CocoPose3D:
             projected[name] = get_projected_point_from_angle(angle_deg, point)
 
         return get_all_distances(projected)
+
+    def get_all_distances_from_frame(self):
+        return get_all_distances(self.joints)
+
+
+def normalize_proportions(distances):
+    # distances: (rows, 10) in the order of proportions -> every segment divided by the torso length of its row,
+    # (mean of left and right torso, or the one that exists), so kinect pixels and mocap meters are comparable;
+    # the torso is the longest and most stable segment, and does not change with the arm and leg movement
+    names = list(proportions.keys())
+    torso = distances[:, [names.index("left_torso"), names.index("right_torso")]]
+    with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # "Mean of empty slice" when both torsos are nan
+        scale = np.nanmean(np.where(torso > 0, torso, np.nan), axis=1, keepdims=True)  # both missing -> nan
+        return distances / scale
+
+
+def get_angles_and_proportions_from_points(filename, out_name=None, angle_deg=(0,), min_keypoints=8, min_score=0.5,
+                                           normalize=True):
+    # points file -> [2 first columns, 8 angles, 10 proportions] file, out_name=None overwrites filename
+    # the 2 first columns are copied as they are, with their names: Frame, Time for the points files,
+    # Cycle, Percent for the cycle files (data_prepare.get_all_cycles)
+    # normalize=True: proportions are divided by the torso length (normalize_proportions)
+    # 2D: <joint>_x, <joint>_y (and optionally <joint>_score) columns from data_prepare.get_points (Kinect),
+    #     frames with fewer than min_keypoints joints above min_score are skipped,
+    #     segments with a joint below min_score get nan
+    # 3D: <marker>_X, <marker>_Y, <marker>_Z columns from mocap_data.trim_file (MoCap),
+    #     projected onto the plane of every angle in angle_deg (one row per angle, 0 = side view, see plane_test),
+    #     angle_deg=None: angles and distances in 3D
+    with open(filename, "r") as f:
+        lines = f.readlines()  # read everything first, so out_name can be the same file
+    header = lines[0].strip().split(",")
+    id_columns = header[:2]  # Frame, Time or Cycle, Percent
+
+    rows = []
+    if any(column.endswith("_x") for column in header):
+        data = pd.read_csv(filename)
+        for _, row in data.iterrows():
+            keypoints = np.array([[row[f"{n}_x"], row[f"{n}_y"]] for n in points_names])
+            if f"{points_names[0]}_score" in data.columns:
+                scores = np.array([row[f"{n}_score"] for n in points_names])
+            else:
+                # files without scores (get_points already put nan in place of the weak joints):
+                # a joint that exists counts as confident, a nan one as missing
+                scores = np.where(np.isnan(keypoints[:, 0]), 0.0, 1.0)
+            # CocoPoseFrame takes the 17 COCO keypoints and drops the first 5 (head)
+            pose = CocoPoseFrame(np.vstack([np.zeros((5, 2)), keypoints]), np.concatenate([np.zeros(5), scores]))
+
+            frame_angles = pose.get_all_angles_from_frame(min_keypoints, min_score)
+            if frame_angles is None:
+                continue
+            rows.append([row[id_columns[0]], row[id_columns[1]]] + frame_angles
+                        + pose.get_all_distances_from_frame(min_keypoints, min_score))
+    elif any(column.endswith("_Z") for column in header):
+        for line in lines[1:]:
+            if not line.strip():
+                continue
+            pose = CocoPose3D(line, lines[0])
+            frame_time = [float(x) for x in line.strip().split(",")[:2]]
+            if angle_deg is None:
+                rows.append(frame_time + pose.get_all_angles_from_frame() + pose.get_all_distances_from_frame())
+            else:
+                for a in angle_deg:
+                    rows.append(frame_time + pose.get_all_angles_from_frame_2d(a)
+                                + pose.get_all_distances_from_frame_2d(a))
+    else:
+        raise ValueError(f"{filename}: no _x/_y/_score (2D) or _X/_Y/_Z (3D) columns")
+
+    labels = id_columns + list(angles.keys()) + list(proportions.keys())
+    rows = np.array(rows, dtype=float).reshape(-1, len(labels))
+    if normalize:
+        rows[:, 2 + len(angles):] = normalize_proportions(rows[:, 2 + len(angles):])
+
+    np.savetxt(
+        out_name or filename,
+        rows,
+        delimiter=",",
+        fmt="%s",
+        header=",".join(labels),
+        comments="",
+    )

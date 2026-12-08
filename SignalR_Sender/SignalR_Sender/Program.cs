@@ -1,7 +1,4 @@
-﻿using Microsoft.AspNet.SignalR;
-using Microsoft.AspNet.SignalR.Client;
-using Owin;
-using System.Net;
+﻿using Microsoft.AspNet.SignalR.Client;
 
 List<HubConnection> connections = new List<HubConnection>();
 List<IHubProxy> hubs = new List<IHubProxy>();

@@ -1,19 +1,50 @@
-# Visual Studio
+# ----- Data of the participants: never in the repository -----
+func_files/
+processed_files/
+test_video/datasets/
+test_video/videos/
+test_video/wyniki/
+test_video/tmp/
+# weights: the public ones are downloaded by the code, the ones trained on the recordings are not published
+*.pt
+*.pth
+*.onnx
+models/
+test_video/models/
+
+# ----- Results (plots of the pipelines, saved in the project folder) -----
+/*.png
+barplot/
+far_frr/
+roc_curves/
+
+# ----- FastPoseGait: downloaded by get_fastgait.sh -----
+Fastgait/
+
+# ----- Python -----
+.venv/
+__pycache__/
+*.py[cod]
+
+# ----- IDE -----
+.idea/
+
+# ----- Visual Studio (ColorBasics-WPF, SignalR_Sender) -----
 .vs/
 *.user
 *.suo
 *.userosscache
 *.sln.docstates
-
-# Build results
 [Bb]in/
 [Oo]bj/
 [Dd]ebug/
 [Rr]elease/
 x64/
 x86/
-
-# .NET
+packages/
 *.dll
 *.pdb
+*.exe
 *.cache
+# SharpAvi is referenced from lib/ (not a NuGet package): the build needs it
+!ColorBasics-WPF/lib/**/*.dll

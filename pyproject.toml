@@ -1,0 +1,39 @@
+[project]
+name = "inzynierka"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "accelerate>=1.15.0",
+    "asposestorage==1.0.2",
+    "cython>=3.3.0",
+    "huggingface-hub>=2.4.0",
+    "keras==3.15.1",
+    "matplotlib==3.11.2",
+    "numpy==2.5.4",
+    "nvidia-cuda-crt==13.2.*",
+    "nvidia-cuda-nvcc==13.2.*",
+    "nvidia-nvvm==13.2.*",
+    "onnxruntime-gpu[cuda,cudnn]>=1.31.1",
+    "opencv-contrib-python==4.10.0.84",
+    "opencv-python==4.10.0.84",
+    "pandas==3.1.0",
+    "pg>=0.1",
+    "pingouin>=0.7.0",
+    "pip>=26.2.2",
+    "rtmlib>=0.0.16",
+    "safetensors>=0.8.0",
+    "scikit-learn==1.9.1",
+    "scikit-posthocs>=0.18.0",
+    "setuptools>=84.2.1",
+    "tensorboard>=2.21.0",
+    "tensorflow>=2.21.0",
+    "tqdm==4.70.1",
+    "transformers>=5.22.1",
+    "ultralytics>=8.4.197",
+]
+
+[tool.uv]
+# rtmlib depends on the CPU "onnxruntime", which installs into the same "onnxruntime" package as
+# onnxruntime-gpu and would overwrite it, so it is dropped in favour of onnxruntime-gpu.
+# opencv-python >= 4.14 segfaults on the uncompressed Kinect .avi files (bundled FFmpeg bug).
+override-dependencies = ["onnxruntime; sys_platform == 'never'"]
