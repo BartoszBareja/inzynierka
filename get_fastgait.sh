@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads FastPoseGait (https://github.com/KingJeHyeok/Fastgait) into Fastgait/, at the commit the project was made
-# with; gcn_layers.py takes its graph layers from Fastgait/fastposegait (needed by pipeline_gcn and
+# with; src/gcn_layers.py takes its graph layers from Fastgait/fastposegait (needed by pipeline_gcn and
 # pipeline_fusion_extended). Fastgait/ is not part of this repository.
 #
 # Usage: ./get_fastgait.sh

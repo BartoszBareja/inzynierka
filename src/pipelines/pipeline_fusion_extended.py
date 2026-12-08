@@ -43,10 +43,12 @@ os.environ.setdefault("KERAS_BACKEND", "torch")
 USE_CPU = False
 if USE_CPU:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
-# the modules and data of the project are one folder up, whatever folder the script is run from
-PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PROJECT)
-sys.path.insert(1, os.path.join(PROJECT, "pipelines"))  # pipeline_gcn (the GCN of the late fusion)
+# the modules are one folder up (src/), the data two folders up (the project folder), whatever folder the script is
+# run from
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # src/: the modules
+PROJECT = os.path.dirname(SRC)  # the project folder: func_files/, processed_files/ (every relative path)
+sys.path.insert(0, SRC)
+sys.path.insert(1, os.path.join(SRC, "pipelines"))  # pipeline_gcn (the GCN of the late fusion)
 os.chdir(PROJECT)
 
 import keras

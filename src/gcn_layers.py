@@ -14,7 +14,7 @@ import torch
 from keras import ops
 
 # appended, not inserted: their top-level packages are called data, utils, modeling
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Fastgait", "fastposegait"))
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Fastgait", "fastposegait"))
 from data.transform import RescaleCenter  # noqa: E402
 from modeling.graph.graph import Graph  # noqa: E402
 from modeling.components.units.unit_sgcn import SpatialGraphConv  # noqa: E402

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Downloads the weights of the pose models (they are not in the repository) to where models.py looks for them:
+# Downloads the weights of the pose models (they are not in the repository) to where src/models.py looks for them:
 #   YOLO26l-pose (person detector of every model, always)  -> test_video/models/yolo26l-pose.pt
 #   rtmpose        RTMPose-l, ONNX, run by rtmlib          -> ~/.cache/rtmlib/hub/checkpoints/
 #   vitpose        usyd-community/vitpose-base-simple      -> ~/.cache/huggingface/hub/
 #   vitpose_plus   usyd-community/vitpose-plus-large       -> ~/.cache/huggingface/hub/
 #   sapiens2       facebook/sapiens2-pose-1b (6 GB)        -> ~/.cache/huggingface/hub/
-# The links are the same as in models.py (YOLO_POSE, RTMPOSE_ONNX, VITPOSE, VITPOSE_PLUS, SAPIENS2).
+# The links are the same as in src/models.py (YOLO_POSE, RTMPOSE_ONNX, VITPOSE, VITPOSE_PLUS, SAPIENS2).
 # Without this script the code downloads every model itself on its first use.
 #
 # Usage (after uv sync):  ./download_models.sh                     RTMPose (+ YOLO)

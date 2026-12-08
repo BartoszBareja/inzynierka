@@ -37,12 +37,15 @@ warnings.filterwarnings("ignore")  # before the other imports, so also their war
 os.environ.setdefault("KERAS_BACKEND", "torch")
 # True: everything on the CPU (the networks of keras / torch: MLP, GCN, ST-GCN), the GPU hidden; False: the GPU if there is
 # one; must be set before torch is imported (here, before the imports below); scikit-learn always runs on the CPU
-USE_CPU = False
+USE_CPU = True
 if USE_CPU:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
-# the modules and data of the project are one folder up, whatever folder the script is run from
-PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PROJECT)
+# the modules are one folder up (src/), the data two folders up (the project folder): the modules importable from src/,
+# every relative path (processed_files/..., func_files/... also in data_prepare) taken from the project folder,
+# whatever folder the script is run from
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # src/: the modules
+PROJECT = os.path.dirname(SRC)  # the project folder: func_files/, processed_files/ (every relative path)
+sys.path.insert(0, SRC)
 os.chdir(PROJECT)
 
 import keras
@@ -55,11 +58,16 @@ from sklearn.model_selection import RepeatedStratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 from tqdm import tqdm
+import pingouin as pg
+import matplotlib.pyplot as plt
 
-from data_prepare import POSE_MODELS, kinect_folder
-from load_files import angles_statistics, body_statistics, scenarios, standardize
+from data_prepare import POSE_MODELS, kinect_folder, get_points, get_all_cycles
+from load_files import load_angles, load_files, scenarios, standardize
 from stats import ICCSelection, Verification, feature_count, fold_record, get_verification_plots, save_folds, \
-    verification_scores, get_output_barplot, run_icc_check
+    verification_scores, get_bland_altman_plot, get_output_barplot, run_icc_check
+
+from scipy.stats import friedmanchisquare
+from scikit_posthocs import posthoc_nemenyi_friedman
 
 # True: the whole pipeline 10 times, with the 10, 20, ..., 100 % of the features with the highest ICC (computed in every
 # fold from its training recordings), prints and returns the best number of features; no bar plots
@@ -73,7 +81,7 @@ PIPELINE_POSE_MODELS = ["sapiens2"]
 # order of the batches) and the noise; another number = other folds and other networks
 RANDOM_SEED = 42
 
-PIPELINE = "fusion"
+PIPELINE = "angles"
 # every fold of every pose model: one row per classifier (stats.fold_record), for the later analysis
 RESULTS = f"processed_files/results/pipeline_{PIPELINE}{'_icc_check' if ICC_check else ''}_folds.csv"
 fold_rows = []
@@ -83,7 +91,36 @@ best_features = {}  # ICC_check: {pose model: best numbers of features}
 def run_pose_model(pose_model):
     # the whole pipeline on the kinect points of one pose model (PIPELINE_POSE_MODELS)
     keras.utils.set_random_seed(RANDOM_SEED)  # python, numpy and the backend (torch): the same networks every run
-    HEIGHTS = ["shoulder_height", "hip_height"]
+    # 1. points: kinect (pose model) + mocap (trim_file), the only step that computes points
+    # get_points([pose_model], min_score=0.4)
+
+    mocap_angles, y_mocap_angles = load_angles("processed_files/users_files_mocap")
+    kinect_angles, y_kinect_angles = load_angles(kinect_folder(pose_model))
+
+    # 2. gait cycles 0..100 % from the points (files), then the angles of every percent of every cycle
+    get_all_cycles("processed_files/users_files_mocap", "processed_files/cycles_mocap")
+    get_all_cycles(kinect_folder(pose_model), kinect_folder(pose_model, "cycles"))
+    mocap_angles_from_cycles, y_mocap_angles_from_cycles = load_angles("processed_files/cycles_mocap")
+    kinect_angles_from_cycles, y_kinect_angles_from_cycles = load_angles(kinect_folder(pose_model, "cycles"))
+
+
+
+    # name: (mocap features, mocap labels, kinect features, kinect labels), one after the other through the same rskf
+    datasets = {
+        "angles": (mocap_angles, y_mocap_angles, kinect_angles, y_kinect_angles),
+        "angles from cycles": (mocap_angles_from_cycles, y_mocap_angles_from_cycles,
+                               kinect_angles_from_cycles, y_kinect_angles_from_cycles),
+    }
+
+    # m = mocap_angles.groupby(level=0).median()
+    # k = kinect_angles.groupby(level=0).median()
+    # m, k = m.align(k, join="inner", axis=0)  # the same recordings in the same order
+    #
+    # feature = "right_shoulder_angle"
+    # plt.figure()
+    # ax = pg.plot_blandaltman(m[feature], k[feature])
+    # ax.set_title("Right shoulder angle [°], mocap - Kinect")
+    # plt.savefig("ba_right_shoulder_angle.pdf", bbox_inches="tight")
 
 
     def standardize_source(table):
@@ -93,43 +130,42 @@ def run_pose_model(pose_model):
                             index=table.index, columns=table.columns)
 
 
-    def fusion_statistics(folder):
-        # folder of points -> {"medians": table, "means": table}, labels = person - 1; table = DataFrame (recordings,
-        # 8 angles + 10 segments + 2 heights) indexed by the recording, only the recordings with both feature sets
-        angles, _ = angles_statistics(folder)
-        body, _ = body_statistics(folder)
-        out = {name: angles[name].join(body[name], how="inner") for name in angles}
-        labels = out["medians"].index.str.extract(r"person_?(\d+)", expand=False).astype(int).to_numpy() - 1
-        return out, labels
+    # for the ICC: the features before the standardization, whose statistics include the test recordings
+    icc_selection = ICCSelection({name: (mocap, kinect) for name, (mocap, _, kinect, _) in datasets.items()})
 
-
-    # 1. features: the median or the mean of every angle, segment and height over a recording (all its frames), then
-    #    standardized (mocap with the mocap statistics, kinect with the kinect ones) and fused = put side by side in one row
-    # name: (mocap features, mocap labels, kinect features, kinect labels)
-    mocap, y_mocap = fusion_statistics("processed_files/users_files_mocap")
-    kinect, y_kinect = fusion_statistics(kinect_folder(pose_model))
-    ANGLES = [c for c in mocap["medians"].columns if c.endswith("_angle")]
-    SEGMENTS = [c for c in mocap["medians"].columns if c not in ANGLES + HEIGHTS]
-    fusions = {
-        "angles + segments": ANGLES + SEGMENTS,
-        "angles + heights": ANGLES + HEIGHTS,
-        "angles + segments + heights": ANGLES + SEGMENTS + HEIGHTS,
-    }
-    datasets = {}
-    raw = {}  # for the ICC: the features before the standardization, whose statistics include the test recordings
-    for statistic in ("medians", "means"):
-        for fusion, columns in fusions.items():
-            datasets[f"recording, {statistic}, {fusion}"] = (standardize_source(mocap[statistic][columns]), y_mocap,
-                                                             standardize_source(kinect[statistic][columns]), y_kinect)
-            raw[f"recording, {statistic}, {fusion}"] = (mocap[statistic][columns], kinect[statistic][columns])
-
-    icc_selection = ICCSelection(raw)
+    # normalization: mocap with the mocap statistics, kinect with the kinect ones
+    for dataset, (mocap, y_mocap, kinect, y_kinect) in datasets.items():
+        datasets[dataset] = (standardize_source(mocap), y_mocap, standardize_source(kinect), y_kinect)
 
     # mocap -> kinect, mocap -> mocap, kinect -> kinect; below mocap = the train source, kinect = the test source
     datasets = scenarios(datasets)
 
-    # 2. the same folds for every data set with the same recordings
-    rskf = RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=RANDOM_SEED)
+    m = standardize_source(mocap_angles).groupby(level=0).median()
+    k = standardize_source(kinect_angles).groupby(level=0).median()
+    m, k = m.align(k, join="inner", axis=0)  # the same recordings in the same order
+
+    feature = "right_shoulder_angle"
+    get_bland_altman_plot(m[feature], k[feature], feature, "angles", f"ba_right_shoulder_angle_standardized_{pose_model}.pdf",
+                          unit="odchylenia standardowe", pose_model=pose_model)
+
+    WINDOW, STEP = 10, 5  # sliding windows of the LSTM: the defaults of data_prepare.get_windows_from_file
+
+
+    def windows(table, labels):
+        # (rows, features) indexed by the recording -> (windows, WINDOW, features), label and recording of every window;
+        # WINDOW consecutive rows moved by STEP rows, only within one recording
+        X, y, names = [], [], []
+        label = dict(zip(table.index, labels))
+        for name, rows in table.groupby(level=0, sort=False):
+            values = rows.to_numpy(dtype=float)
+            for start in range(0, len(values) - WINDOW + 1, STEP):
+                X.append(values[start:start + WINDOW])
+                y.append(label[name])
+                names.append(name)
+        return np.array(X), np.array(y), np.array(names)
+
+
+    rskf = RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=RANDOM_SEED)  # the same folds in every scenario
 
 
     # verification of every data set and classifier (stats.Verification), for the plots; ICC_check: only the EER
@@ -143,9 +179,13 @@ def run_pose_model(pose_model):
             person = dict(zip(mocap.index, y_mocap))
             recordings = np.array(sorted(set(mocap.index) & set(kinect.index)))  # recordings with both sources
             people = np.array([person[r] for r in recordings])
+            # the same data as sequences for the LSTM
+            windows_mocap, y_windows_mocap, recordings_windows_mocap = windows(mocap, y_mocap)
+            windows_kinect, y_windows_kinect, recordings_windows_kinect = windows(kinect, y_kinect)
 
             n_features = feature_count(mocap.shape[1], percent)
 
+            # the networks built once per data set, before the rskf
             # labels = person - 1: as many outputs as the largest label + 1 (a person may be missing, e.g. no kinect cycle)
             classes = int(max(y_mocap.max(), y_kinect.max())) + 1
             model = keras.Sequential([
@@ -157,14 +197,24 @@ def run_pose_model(pose_model):
                 layers.Dense(classes, activation="softmax"),
             ])
             model.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+            lstm = keras.Sequential([  # as pipeline_lstm
+                layers.Input(shape=(WINDOW, n_features)),  # (time steps, features)
+                layers.LSTM(64, return_sequences=True),        # passes the whole sequence to the next LSTM
+                layers.LSTM(32),                                # last one: one vector for the whole sequence
+                layers.Dropout(0.3),
+                layers.Dense(classes, activation="softmax"),
+            ])
+            lstm.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+            # keras fit continues from the current weights: every fold starts from these
+            initial_weights = {"MLP": model.get_weights(), "LSTM": lstm.get_weights()}
+
             classifiers = {
                 "KNN": KNeighborsClassifier(n_neighbors=1),
                 "RF": RandomForestClassifier(n_estimators=500, random_state=RANDOM_SEED),
                 "SVM": SVC(kernel="linear"),
                 "MLP": model,
+                "LSTM": lstm,
             }
-            # keras fit continues from the current weights: every fold starts from these
-            initial_weights = {name: c.get_weights() for name, c in classifiers.items() if isinstance(c, keras.Model)}
 
             scores = {name: [] for name in classifiers}
             for fold_index, (train_recordings, test_recordings) in enumerate(tqdm(rskf.split(recordings, people),
@@ -173,9 +223,16 @@ def run_pose_model(pose_model):
                 train = mocap.index.isin(recordings[train_recordings])
                 test = kinect.index.isin(recordings[test_recordings])
                 columns = icc_selection.columns(dataset, recordings[train_recordings], percent)
+                X_fold_train, X_fold_test = mocap[train].to_numpy()[:, columns], kinect[test].to_numpy()[:, columns]
+                y_fold_train, y_fold_test = y_mocap[train], y_kinect[test]
                 for name, classifier in classifiers.items():
-                    X_fit, y_fit = mocap[train].to_numpy()[:, columns], y_mocap[train]
-                    X_eval, y_eval = kinect[test].to_numpy()[:, columns], y_kinect[test]
+                    if name == "LSTM":  # windows of the same train / test recordings
+                        train_windows = np.isin(recordings_windows_mocap, recordings[train_recordings])
+                        test_windows = np.isin(recordings_windows_kinect, recordings[test_recordings])
+                        X_fit, y_fit = windows_mocap[train_windows][..., columns], y_windows_mocap[train_windows]
+                        X_eval, y_eval = windows_kinect[test_windows][..., columns], y_windows_kinect[test_windows]
+                    else:
+                        X_fit, y_fit, X_eval, y_eval = X_fold_train, y_fold_train, X_fold_test, y_fold_test
                     if isinstance(classifier, keras.Model):
                         classifier.set_weights(initial_weights[name])  # not the weights learned in the previous fold
                         classifier.fit(X_fit, y_fit, epochs=30, batch_size=32, verbose=0)
@@ -191,13 +248,12 @@ def run_pose_model(pose_model):
                                                  mocap.columns[columns], recordings[train_recordings],
                                                  recordings[test_recordings], people, eer))
 
-            print(f"{dataset}: train source {mocap.shape}, test source {kinect.shape}, {len(recordings)} recordings, "
-                  f"{len(set(people))} people")
+            print(f"{dataset}: train source {mocap.shape}, test source {kinect.shape}, windows {windows_mocap.shape} / "
+                  f"{windows_kinect.shape}, {len(recordings)} recordings")
             for name, s in scores.items():
                 print(f"  {name:4} balanced accuracy {np.mean(s):.3f} +- {np.std(s):.3f} ({len(s)} folds)")
-
             results[dataset] = scores
-            chance[dataset.rsplit(", ", 1)[0]] = 1 / len(np.unique(people))  # the same people in every scenario of a data type
+            chance[dataset.split(", ")[0]] = 1 / len(np.unique(people))  # the same people in every scenario of a data type
 
         save_folds(fold_rows, RESULTS)  # after every data type of every model: nothing lost if stopped
         return results, chance

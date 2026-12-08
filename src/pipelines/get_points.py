@@ -8,11 +8,12 @@ os.environ.setdefault("KERAS_BACKEND", "torch")
 USE_CPU = True
 if USE_CPU:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
-# the modules and data of the project are one folder up: importable from there and every relative path
-# (processed_files/..., func_files/... also in data_prepare) taken from there, whatever folder the script is run from;
-# must be set before the project imports
-PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PROJECT)
+# the modules are one folder up (src/), the data two folders up (the project folder): the modules importable from src/,
+# every relative path (processed_files/..., func_files/... also in data_prepare) taken from the project folder,
+# whatever folder the script is run from; must be set before the project imports
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # src/: the modules
+PROJECT = os.path.dirname(SRC)  # the project folder: func_files/, processed_files/ (every relative path)
+sys.path.insert(0, SRC)
 os.chdir(PROJECT)
 
 from data_prepare import get_points

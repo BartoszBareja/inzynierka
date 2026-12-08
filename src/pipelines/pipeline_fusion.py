@@ -37,12 +37,14 @@ warnings.filterwarnings("ignore")  # before the other imports, so also their war
 os.environ.setdefault("KERAS_BACKEND", "torch")
 # True: everything on the CPU (the networks of keras / torch: MLP, GCN, ST-GCN), the GPU hidden; False: the GPU if there is
 # one; must be set before torch is imported (here, before the imports below); scikit-learn always runs on the CPU
-USE_CPU = True
+USE_CPU = False
 if USE_CPU:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
-# the modules and data of the project are one folder up, whatever folder the script is run from
-PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PROJECT)
+# the modules are one folder up (src/), the data two folders up (the project folder), whatever folder the script is
+# run from
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # src/: the modules
+PROJECT = os.path.dirname(SRC)  # the project folder: func_files/, processed_files/ (every relative path)
+sys.path.insert(0, SRC)
 os.chdir(PROJECT)
 
 import keras
@@ -56,8 +58,8 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 from tqdm import tqdm
 
-from data_prepare import POSE_MODELS, kinect_folder, get_all_cycles, segment_table
-from load_files import scenarios, standardize
+from data_prepare import POSE_MODELS, kinect_folder
+from load_files import angles_statistics, body_statistics, scenarios, standardize
 from stats import ICCSelection, Verification, feature_count, fold_record, get_verification_plots, save_folds, \
     verification_scores, get_output_barplot, run_icc_check
 
@@ -68,11 +70,12 @@ ICC_check = False
 # pose models (estimators of the pose) whose kinect points are used, from data_prepare.POSE_MODELS: "rtmpose",
 # "vitpose", "vitpose_plus", "sapiens2"; every model = a separate run of the whole pipeline (own results and plots)
 PIPELINE_POSE_MODELS = ["sapiens2"]
+
 # random seed: the folds (RepeatedStratifiedKFold), the random forest, the networks (keras: initial weights, dropout,
 # order of the batches) and the noise; another number = other folds and other networks
 RANDOM_SEED = 42
 
-PIPELINE = "body"
+PIPELINE = "fusion"
 # every fold of every pose model: one row per classifier (stats.fold_record), for the later analysis
 RESULTS = f"processed_files/results/pipeline_{PIPELINE}{'_icc_check' if ICC_check else ''}_folds.csv"
 fold_rows = []
@@ -82,32 +85,7 @@ best_features = {}  # ICC_check: {pose model: best numbers of features}
 def run_pose_model(pose_model):
     # the whole pipeline on the kinect points of one pose model (PIPELINE_POSE_MODELS)
     keras.utils.set_random_seed(RANDOM_SEED)  # python, numpy and the backend (torch): the same networks every run
-    def body_rows(folder, normalization):
-        # folder of points or of gait cycles -> (DataFrame (rows, 10 segments + 2 heights) indexed by the recording,
-        # labels = person - 1): every frame / every percent of a cycle (0..99 %, 100 % = 0 % of the next cycle) is one
-        # row, nothing aggregated; normalization:
-        #   "raw"           as they are (mocap metres, kinect pixels)
-        #   "normalized"    segments / torso of the row, heights / median torso of the recording
-        #   "standardized"  every feature (value - mean) / std of its own recording (from the raw lengths)
-        # rows with a missing value and files without a joint left out
-        tables = []
-        for file in sorted(os.listdir(folder)):
-            if not file.endswith(".csv"):
-                continue
-            try:
-                table = segment_table(os.path.join(folder, file), with_heights=True,
-                                      normalize=normalization == "normalized")
-            except KeyError:  # a marker missing from the whole recording (mocap person02_take01: no left_foot)
-                continue
-            if "Percent" in table.columns:
-                table = table[table["Percent"] < 100]
-            table = table.iloc[:, 2:].dropna()  # without Frame, Time / Cycle, Percent
-            if normalization == "standardized" and len(table):
-                std = table.std(ddof=0)
-                table = (table - table.mean()) / std.where(std > 0, 1)
-            tables.append(table.set_axis([file[:-4]] * len(table)))
-        table = pd.concat(tables).astype(float)
-        return table, table.index.str.extract(r"person_?(\d+)", expand=False).astype(int).to_numpy() - 1
+    HEIGHTS = ["shoulder_height", "hip_height"]
 
 
     def standardize_source(table):
@@ -117,25 +95,35 @@ def run_pose_model(pose_model):
                             index=table.index, columns=table.columns)
 
 
-    # 1. features: the 10 segments + 2 heights of every row, no medians / means:
-    #    frame   every frame of the points of the recording
-    #    cycle   every percent (0..99 %) of every gait cycle (get_all_cycles)
-    #    raw / normalized / standardized: the lengths as they are (metres / pixels) / divided by the torso / standardized
-    #    with the mean and std of their recording (see body_rows)
-    #    always standardized per source (mocap with the mocap statistics, kinect with the kinect ones)
-    get_all_cycles("processed_files/users_files_mocap", "processed_files/cycles_mocap")
-    get_all_cycles(kinect_folder(pose_model), kinect_folder(pose_model, "cycles"))
+    def fusion_statistics(folder):
+        # folder of points -> {"medians": table, "means": table}, labels = person - 1; table = DataFrame (recordings,
+        # 8 angles + 10 segments + 2 heights) indexed by the recording, only the recordings with both feature sets
+        angles, _ = angles_statistics(folder)
+        body, _ = body_statistics(folder)
+        out = {name: angles[name].join(body[name], how="inner") for name in angles}
+        labels = out["medians"].index.str.extract(r"person_?(\d+)", expand=False).astype(int).to_numpy() - 1
+        return out, labels
+
+
+    # 1. features: the median or the mean of every angle, segment and height over a recording (all its frames), then
+    #    standardized (mocap with the mocap statistics, kinect with the kinect ones) and fused = put side by side in one row
+    # name: (mocap features, mocap labels, kinect features, kinect labels)
+    mocap, y_mocap = fusion_statistics("processed_files/users_files_mocap")
+    kinect, y_kinect = fusion_statistics(kinect_folder(pose_model))
+    ANGLES = [c for c in mocap["medians"].columns if c.endswith("_angle")]
+    SEGMENTS = [c for c in mocap["medians"].columns if c not in ANGLES + HEIGHTS]
+    fusions = {
+        "angles + segments": ANGLES + SEGMENTS,
+        "angles + heights": ANGLES + HEIGHTS,
+        "angles + segments + heights": ANGLES + SEGMENTS + HEIGHTS,
+    }
     datasets = {}
     raw = {}  # for the ICC: the features before the standardization, whose statistics include the test recordings
-    for level, mocap_folder, kinect_points in (("frame", "processed_files/users_files_mocap", kinect_folder(pose_model)),
-                                               ("cycle", "processed_files/cycles_mocap",
-                                                kinect_folder(pose_model, "cycles"))):
-        for normalization in ("raw", "normalized", "standardized"):
-            mocap, y_mocap = body_rows(mocap_folder, normalization)
-            kinect, y_kinect = body_rows(kinect_points, normalization)
-            name = f"{level}, {normalization}, segments + heights"
-            datasets[name] = (standardize_source(mocap), y_mocap, standardize_source(kinect), y_kinect)
-            raw[name] = (mocap, kinect)
+    for statistic in ("medians", "means"):
+        for fusion, columns in fusions.items():
+            datasets[f"recording, {statistic}, {fusion}"] = (standardize_source(mocap[statistic][columns]), y_mocap,
+                                                             standardize_source(kinect[statistic][columns]), y_kinect)
+            raw[f"recording, {statistic}, {fusion}"] = (mocap[statistic][columns], kinect[statistic][columns])
 
     icc_selection = ICCSelection(raw)
 

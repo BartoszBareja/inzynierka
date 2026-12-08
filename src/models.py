@@ -29,8 +29,8 @@ onnxruntime.preload_dlls()
 ## get_..._keypoints returns (keypoints, scores) of one person in the 17 COCO keypoints order,
 ## keypoints shape (17, 2), scores shape (17,), which is what CocoPoseFrame takes.
 
-# paths relative to this file, so they work from any working directory
-MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_video", "models")
+# paths relative to this file (src/ -> the project folder), so they work from any working directory
+MODELS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "test_video", "models")
 YOLO_POSE = "yolo26l-pose.pt"  # person detector for the top-down models, and the YOLO pose model
 # device of the pose models: the GPU if torch sees one, otherwise the CPU; CPU only: hide the GPU before the first
 # import of torch (CUDA_VISIBLE_DEVICES="", see pipelines/get_points.py USE_CPU), YOLO then also runs on the CPU
